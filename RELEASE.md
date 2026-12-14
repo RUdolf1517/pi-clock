@@ -15,17 +15,18 @@
 
 4. GitHub Actions verifies the tag against Cargo, builds platform archives and checksums, creates Linux `.deb` and `.rpm` packages, and publishes all release assets.
 5. After the release completes, update `Formula/pi-clock.rb` to the new version and copy the archive SHA-256 values from the release's `SHA256SUMS`. Commit the formula update to `master`.
-6. Copy the three manifests in `packaging/winget/<version>/` to a PR in `microsoft/winget-pkgs` under `manifests/r/RUdolf1517/pi-clock/<version>/`. The repository includes the manifests for the first supported release; update their version, URL, release date, and Windows zip SHA-256 for each release.
+6. Run the [shared tap sync](https://github.com/RUdolf1517/hb-taps/actions/workflows/sync-formulas.yml) or wait for its hourly run. Verify that `Formula/pi-clock.rb` on `RUdolf1517/hb-taps` main matches the updated formula here, including all four checksums.
+7. Copy the three manifests in `packaging/winget/<version>/` to a PR in `microsoft/winget-pkgs` under `manifests/r/RUdolf1517/pi-clock/<version>/`. The repository includes the manifests for the first supported release; update their version, URL, release date, and Windows zip SHA-256 for each release.
 
 ## Install
 
 ### Homebrew
 
-This repository is a third-party tap (it is not named `homebrew-pi-clock`), so specify its GitHub URL:
+Use the shared Homebrew tap with its explicit GitHub URL.
 
 ```sh
-brew tap RUdolf1517/pi-clock https://github.com/RUdolf1517/pi-clock
-brew install RUdolf1517/pi-clock/pi-clock
+brew tap RUdolf1517/hb-taps https://github.com/RUdolf1517/hb-taps
+brew install RUdolf1517/hb-taps/pi-clock
 ```
 
 ### Debian / Ubuntu (apt)

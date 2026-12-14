@@ -39,8 +39,8 @@ The scripts install to `~/.local/bin` on Linux/macOS and `%LOCALAPPDATA%\Program
 **Homebrew** (third-party tap):
 
 ```bash
-brew tap RUdolf1517/pi-clock https://github.com/RUdolf1517/pi-clock
-brew install RUdolf1517/pi-clock/pi-clock
+brew tap RUdolf1517/hb-taps https://github.com/RUdolf1517/hb-taps
+brew install RUdolf1517/hb-taps/pi-clock
 ```
 
 **Debian / Ubuntu** (x86_64; use `pi-clock_arm64.deb` on ARM64):
@@ -151,8 +151,8 @@ irm https://raw.githubusercontent.com/RUdolf1517/pi-clock/master/install.ps1 | i
 **Homebrew** (сторонний tap):
 
 ```bash
-brew tap RUdolf1517/pi-clock https://github.com/RUdolf1517/pi-clock
-brew install RUdolf1517/pi-clock/pi-clock
+brew tap RUdolf1517/hb-taps https://github.com/RUdolf1517/hb-taps
+brew install RUdolf1517/hb-taps/pi-clock
 ```
 
 **Debian / Ubuntu** (x86_64; для ARM64 скачайте `pi-clock_arm64.deb`):
