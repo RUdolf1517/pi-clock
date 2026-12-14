@@ -56,39 +56,25 @@ pub fn nearest_second_position(second: u32) -> usize {
     (((second as u64 + 2) / 5) % 12) as usize
 }
 
+pub(crate) fn pi_label(hour: u32, minute: u32, second: u32) -> String {
+    format!(
+        "({}:{}:{})π",
+        hour_to_pi_fraction(hour).plain(),
+        minute_to_pi_fraction(minute).plain(),
+        second_to_pi_fraction(second).plain()
+    )
+}
+
 /// Получает локальное время средствами ОС.
-#[cfg(all(unix, target_pointer_width = "64"))]
+#[cfg(unix)]
 pub fn local_time() -> Result<(u32, u32, u32), String> {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| format!("Не удалось получить системное время: {e}"))?
-        .as_secs() as i64;
-
-    // POSIX struct tm для 64-битных macOS/Linux. Используем localtime_r,
-    // чтобы не обращаться к разделяемому статическому буферу localtime.
-    #[repr(C)]
-    struct Tm {
-        tm_sec: i32,
-        tm_min: i32,
-        tm_hour: i32,
-        tm_mday: i32,
-        tm_mon: i32,
-        tm_year: i32,
-        tm_wday: i32,
-        tm_yday: i32,
-        tm_isdst: i32,
-        tm_gmtoff: i64,
-        tm_zone: *const i8,
+    // SAFETY: time принимает null, localtime_r пишет в отдельный буфер libc::tm.
+    let seconds = unsafe { libc::time(std::ptr::null_mut()) };
+    if seconds == -1 {
+        return Err(std::io::Error::last_os_error().to_string());
     }
-
-    unsafe extern "C" {
-        fn localtime_r(time: *const i64, result: *mut Tm) -> *mut Tm;
-    }
-
-    let mut result = std::mem::MaybeUninit::<Tm>::uninit();
-    let ptr = unsafe { localtime_r(&seconds, result.as_mut_ptr()) };
+    let mut result = std::mem::MaybeUninit::<libc::tm>::uninit();
+    let ptr = unsafe { libc::localtime_r(&seconds, result.as_mut_ptr()) };
     if ptr.is_null() {
         return Err("ОС не смогла преобразовать время в местное".to_string());
     }
@@ -118,10 +104,14 @@ pub fn local_time() -> Result<(u32, u32, u32), String> {
     let mut result = std::mem::MaybeUninit::<SystemTime>::uninit();
     unsafe { GetLocalTime(result.as_mut_ptr()) };
     let tm = unsafe { result.assume_init() };
-    Ok((u32::from(tm.hour), u32::from(tm.minute), u32::from(tm.second)))
+    Ok((
+        u32::from(tm.hour),
+        u32::from(tm.minute),
+        u32::from(tm.second),
+    ))
 }
 
-#[cfg(not(any(all(unix, target_pointer_width = "64"), target_os = "windows")))]
+#[cfg(not(any(unix, target_os = "windows")))]
 pub fn local_time() -> Result<(u32, u32, u32), String> {
     Err("Эта операционная система пока не поддерживается".to_string())
 }
@@ -137,7 +127,10 @@ mod tests {
         assert_eq!(time_to_pi_fraction(6, 0), Fraction::new(1, 1));
         assert_eq!(time_to_pi_fraction(20, 0), Fraction::new(10, 3));
         assert_eq!(full_time_to_pi_fraction(3, 30, 45), Fraction::new(281, 480));
-        assert_eq!(full_time_to_pi_fraction(23, 59, 59), Fraction::new(86399, 21600));
+        assert_eq!(
+            full_time_to_pi_fraction(23, 59, 59),
+            Fraction::new(86399, 21600)
+        );
     }
 
     #[test]

@@ -1,7 +1,6 @@
-use std::{env, fs, path::PathBuf, process};
 #[cfg(feature = "tray-app")]
 use std::process::{Child, Command, Stdio};
-
+use std::{env, fs, path::PathBuf, process};
 
 const HELP: &str = r#"pi-clock — часы и π-время
 
@@ -20,22 +19,10 @@ const HELP: &str = r#"pi-clock — часы и π-время
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [] => {
-            run_tui(true);
-            Ok(())
-        }
-        [arg] if arg == "tui" => {
-            run_tui(true);
-            Ok(())
-        }
-        [flag] if flag == "--no-tray" => {
-            run_tui(false);
-            Ok(())
-        }
-        [command, flag] if command == "tui" && flag == "--no-tray" => {
-            run_tui(false);
-            Ok(())
-        }
+        [] => run_tui(true),
+        [arg] if arg == "tui" => run_tui(true),
+        [flag] if flag == "--no-tray" => run_tui(false),
+        [command, flag] if command == "tui" && flag == "--no-tray" => run_tui(false),
         [arg] if matches!(arg.as_str(), "help" | "--help" | "-h") => {
             print!("{HELP}");
             Ok(())
@@ -49,7 +36,10 @@ fn main() {
         [command, flag, dir] if command == "install" && flag == "--path" => {
             install(Some(PathBuf::from(dir.as_str())))
         }
-        _ => Err(format!("Неизвестная команда или аргументы: {}\n\n{HELP}", args.join(" "))),
+        _ => Err(format!(
+            "Неизвестная команда или аргументы: {}\n\n{HELP}",
+            args.join(" ")
+        )),
     };
 
     if let Err(error) = result {
@@ -58,24 +48,21 @@ fn main() {
     }
 }
 
-fn run_tui(with_tray: bool) {
+fn run_tui(with_tray: bool) -> Result<(), String> {
     #[cfg(feature = "tray-app")]
-    let mut tray_child = if with_tray {
-        launch_tray()
-    } else {
-        None
-    };
+    let mut tray_child = if with_tray { launch_tray() } else { None };
 
     #[cfg(not(feature = "tray-app"))]
     let _ = with_tray;
 
-    pi_clock::tui::run();
+    let result = pi_clock::tui::try_run().map_err(|e| e.to_string());
 
     #[cfg(feature = "tray-app")]
     if let Some(mut child) = tray_child.take() {
         let _ = child.kill();
         let _ = child.wait();
     }
+    result
 }
 
 #[cfg(feature = "tray-app")]
@@ -128,22 +115,60 @@ fn install(path: Option<PathBuf>) -> Result<(), String> {
     fs::create_dir_all(&destination_dir)
         .map_err(|error| format!("не удалось создать {}: {error}", destination_dir.display()))?;
 
-    let source = env::current_exe().map_err(|error| format!("не удалось определить путь бинарника: {error}"))?;
-    let file_name = source
-        .file_name()
-        .ok_or_else(|| "у исполняемого файла нет имени".to_string())?;
-    let destination = destination_dir.join(file_name);
-    if destination.exists()
-        && source.canonicalize().ok() == destination.canonicalize().ok()
-    {
+    let source = env::current_exe()
+        .map_err(|error| format!("не удалось определить путь бинарника: {error}"))?;
+    let destination = destination_dir.join(format!("pi-clock{}", env::consts::EXE_SUFFIX));
+    if matches!((source.canonicalize(), destination.canonicalize()), (Ok(a), Ok(b)) if a == b) {
         println!("pi-clock уже установлен: {}", destination.display());
         return Ok(());
     }
 
-    fs::copy(&source, &destination)
+    // Копируем рядом с целью, чтобы при ошибке сохранить предыдущую установку.
+    install_copy(&source, &destination)
         .map_err(|error| format!("не удалось установить в {}: {error}", destination.display()))?;
     println!("Установлено: {}", destination.display());
     Ok(())
+}
+
+fn install_copy(source: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    use std::io;
+    let mut input = fs::File::open(source)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    for n in 0..32 {
+        let path = dest.with_file_name(format!(".pi-clock-{}-{n}.tmp", process::id()));
+        let mut file = match options.open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = (|| {
+            io::copy(&mut input, &mut file)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(
+                    input.metadata()?.permissions().mode() & 0o777,
+                ))?;
+            }
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&path, dest)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(path);
+        }
+        return result;
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "не удалось создать временный файл",
+    ))
 }
 
 #[cfg(windows)]

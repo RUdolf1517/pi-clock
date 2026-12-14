@@ -77,10 +77,12 @@ else
     err "no prebuilt release for $target_arch-$target_os and cargo is not installed. See https://github.com/${REPO}/releases"
   fi
   say "release binary unavailable; building from source with cargo…"
+  set -- --branch "$BRANCH"
+  if [ -n "$VERSION" ]; then set -- --tag "v$VERSION"; fi
   if [ "$os" = Darwin ]; then
-    cargo install --git "https://github.com/${REPO}" --branch "$BRANCH" --root "$tmp/cargo" --force --features tray-app
+    cargo install --git "https://github.com/${REPO}" "$@" --locked --root "$tmp/cargo" --force --features tray-app
   else
-    cargo install --git "https://github.com/${REPO}" --branch "$BRANCH" --root "$tmp/cargo" --force
+    cargo install --git "https://github.com/${REPO}" "$@" --locked --root "$tmp/cargo" --force
   fi
   [ -x "$tmp/cargo/bin/pi-clock" ] || err "cargo did not produce pi-clock"
   "$tmp/cargo/bin/pi-clock" install --path "$INSTALL_DIR"

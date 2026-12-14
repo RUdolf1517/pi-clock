@@ -19,10 +19,15 @@ impl Fraction {
         assert!(denominator != 0, "Знаменатель не может быть нулём");
 
         if numerator == 0 {
-            return Self { numerator: 0, denominator: 1 };
+            return Self {
+                numerator: 0,
+                denominator: 1,
+            };
         }
         if denominator < 0 {
-            numerator = numerator.checked_neg().expect("Переполнение при нормализации дроби");
+            numerator = numerator
+                .checked_neg()
+                .expect("Переполнение при нормализации дроби");
             denominator = -denominator;
         }
 
@@ -36,12 +41,9 @@ impl Fraction {
     }
 
     /// Складывает дроби с промежуточными вычислениями в i128.
+    #[allow(clippy::should_implement_trait)] // Сохраняем вызов .add() без импорта Add.
     pub fn add(self, other: Fraction) -> Fraction {
-        let left = (self.numerator as i128) * (other.denominator as i128);
-        let right = (other.numerator as i128) * (self.denominator as i128);
-        let numerator = left.checked_add(right).expect("Переполнение при сложении дробей");
-        let denominator = (self.denominator as i128) * (other.denominator as i128);
-        Fraction::from_i128(numerator, denominator)
+        self + other
     }
 
     /// Форматирует дробь как число без π: `0`, `1`, `1/6`.
@@ -51,6 +53,19 @@ impl Fraction {
             (n, 1) => n.to_string(),
             (n, d) => format!("{n}/{d}"),
         }
+    }
+}
+
+impl std::ops::Add for Fraction {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        let left = (self.numerator as i128) * (other.denominator as i128);
+        let right = (other.numerator as i128) * (self.denominator as i128);
+        let numerator = left
+            .checked_add(right)
+            .expect("Переполнение при сложении дробей");
+        let denominator = (self.denominator as i128) * (other.denominator as i128);
+        Fraction::from_i128(numerator, denominator)
     }
 }
 
@@ -85,21 +100,57 @@ mod tests {
     fn gcd_and_reduction() {
         assert_eq!(gcd(12, 8), 4);
         assert_eq!(gcd(0, 5), 5);
-        assert_eq!(Fraction::new(6, 12), Fraction { numerator: 1, denominator: 2 });
-        assert_eq!(Fraction::new(0, 10), Fraction { numerator: 0, denominator: 1 });
-        assert_eq!(Fraction::new(-3, 6), Fraction { numerator: -1, denominator: 2 });
-        assert_eq!(Fraction::new(3, -6), Fraction { numerator: -1, denominator: 2 });
+        assert_eq!(
+            Fraction::new(6, 12),
+            Fraction {
+                numerator: 1,
+                denominator: 2
+            }
+        );
+        assert_eq!(
+            Fraction::new(0, 10),
+            Fraction {
+                numerator: 0,
+                denominator: 1
+            }
+        );
+        assert_eq!(
+            Fraction::new(-3, 6),
+            Fraction {
+                numerator: -1,
+                denominator: 2
+            }
+        );
+        assert_eq!(
+            Fraction::new(3, -6),
+            Fraction {
+                numerator: -1,
+                denominator: 2
+            }
+        );
     }
 
     #[test]
     fn supports_i64_min_and_large_intermediates() {
-        assert_eq!(Fraction::new(i64::MIN, 2), Fraction { numerator: i64::MIN / 2, denominator: 1 });
-        assert_eq!(Fraction::new(i64::MAX, 2).add(Fraction::new(i64::MAX, 2)), Fraction::new(i64::MAX, 1));
+        assert_eq!(
+            Fraction::new(i64::MIN, 2),
+            Fraction {
+                numerator: i64::MIN / 2,
+                denominator: 1
+            }
+        );
+        assert_eq!(
+            Fraction::new(i64::MAX, 2).add(Fraction::new(i64::MAX, 2)),
+            Fraction::new(i64::MAX, 1)
+        );
     }
 
     #[test]
     fn addition_and_display() {
-        assert_eq!(Fraction::new(1, 2).add(Fraction::new(1, 12)), Fraction::new(7, 12));
+        assert_eq!(
+            Fraction::new(1, 2).add(Fraction::new(1, 12)),
+            Fraction::new(7, 12)
+        );
         assert_eq!(format!("{}", Fraction::new(0, 1)), "0");
         assert_eq!(format!("{}", Fraction::new(1, 1)), "π");
         assert_eq!(format!("{}", Fraction::new(2, 1)), "2π");

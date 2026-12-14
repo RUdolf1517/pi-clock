@@ -3,19 +3,15 @@
 // Windows: показывает иконку в трее, π-время в тултипе.
 // Клик по иконке открывает всплывающее окно с обоими типами часов.
 
-use std::time::Duration;
-use eframe::egui;
-use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 use crate::{clock, display};
+use eframe::egui;
+use std::time::Duration;
+use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn FreeConsole() -> i32;
-}
-
-fn get_local_time() -> (u32, u32, u32) {
-    clock::local_time().expect("Не удалось получить локальное время")
 }
 
 // ─── Генерация иконки (32×32 белый круг) ─────────────────────────────────────
@@ -32,7 +28,10 @@ fn make_icon() -> tray_icon::Icon {
             let dy = y as f64 - cy;
             if (dx * dx + dy * dy).sqrt() <= r {
                 let i = ((y * SIZE + x) * 4) as usize;
-                rgba[i] = 200; rgba[i+1] = 200; rgba[i+2] = 255; rgba[i+3] = 255;
+                rgba[i] = 200;
+                rgba[i + 1] = 200;
+                rgba[i + 2] = 255;
+                rgba[i + 3] = 255;
             }
         }
     }
@@ -45,42 +44,37 @@ struct TrayApp {
     /// Иконка в трее — должна жить всё время работы приложения
     _tray: TrayIcon,
     popup_open: bool,
-    /// Кэшированная метка π-времени (обновляется каждую минуту)
+    /// Кэшированная метка π-времени (обновляется каждую секунду)
     pi_label: String,
 }
 
 impl TrayApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let (hour, minute, second) = get_local_time();
-        let pi_label = format!(
-            "({}:{}:{})π",
-            clock::hour_to_pi_fraction(hour).plain(),
-            clock::minute_to_pi_fraction(minute).plain(),
-            clock::second_to_pi_fraction(second).plain()
-        );
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let (hour, minute, second) = clock::local_time()?;
+        let pi_label = clock::pi_label(hour, minute, second);
 
         let tray = TrayIconBuilder::new()
             .with_icon(make_icon())
-            .with_title(&pi_label)      // macOS: текст в меню-баре
-            .with_tooltip(&pi_label)    // Windows: тултип при наведении
-            .build()
-            .expect("Не удалось создать иконку в трее");
+            .with_title(&pi_label) // macOS: текст в меню-баре
+            .with_tooltip(&pi_label) // Windows: тултип при наведении
+            .build()?;
 
         // Прячем корневое окно — оно нужно только как якорь event loop
-        cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        cc.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::Visible(false));
 
-        Self { _tray: tray, popup_open: false, pi_label }
+        Ok(Self {
+            _tray: tray,
+            popup_open: false,
+            pi_label,
+        })
     }
 
     /// Обновляет текст иконки каждую секунду
-    fn refresh_label(&mut self) {
-        let (h, m, s) = get_local_time();
-        let new_label = format!(
-            "({}:{}:{})π",
-            clock::hour_to_pi_fraction(h).plain(),
-            clock::minute_to_pi_fraction(m).plain(),
-            clock::second_to_pi_fraction(s).plain()
-        );
+    fn refresh_label(&mut self, h: u32, m: u32, s: u32) {
+        let new_label = clock::pi_label(h, m, s);
         if new_label != self.pi_label {
             self.pi_label = new_label.clone();
             let _ = self._tray.set_title(Some(&new_label));
@@ -92,10 +86,13 @@ impl TrayApp {
 impl eframe::App for TrayApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // 1. Обновляем метку π-времени
-        self.refresh_label();
+        let now = clock::local_time();
+        if let Ok((h, m, s)) = now {
+            self.refresh_label(h, m, s);
+        }
 
         // 2. Проверяем события трея (клик → открыть попап)
-        if let Ok(event) = TrayIconEvent::receiver().try_recv() {
+        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
             if matches!(event, TrayIconEvent::Click { .. }) {
                 self.popup_open = true;
             }
@@ -105,20 +102,10 @@ impl eframe::App for TrayApp {
         ctx.request_repaint_after(Duration::from_secs(1));
 
         // 4. Рендерим всплывающее окно, если открыто
-        if self.popup_open {
-            let (hour, minute, second) = get_local_time();
+        if let (true, Ok((hour, minute, second))) = (self.popup_open, now) {
             let pi_frac = clock::full_time_to_pi_fraction(hour, minute, second);
-            let hour_frac = clock::hour_to_pi_fraction(hour);
-            let min_frac = clock::minute_to_pi_fraction(minute);
-            let sec_frac = clock::second_to_pi_fraction(second);
             let ascii = display::render_circular_clock(hour, minute, second, &pi_frac);
-            let digital = format!(
-                "({}:{}:{})π = {}",
-                hour_frac.plain(),
-                min_frac.plain(),
-                sec_frac.plain(),
-                pi_frac
-            );
+            let digital = format!("{} = {pi_frac}", self.pi_label);
             let time_str = format!("{:02}:{:02}:{:02}", hour, minute, second);
 
             let mut popup_open = self.popup_open;
@@ -135,7 +122,7 @@ impl eframe::App for TrayApp {
 
                     // Закрыть по Escape
                     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        popup_open = false;
                     }
                     // Закрыть по кнопке окна
                     if ctx.input(|i| i.viewport().close_requested()) {
@@ -148,15 +135,14 @@ impl eframe::App for TrayApp {
                         // ── Электронные часы ──────────────────────────────────
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                egui::RichText::new(format!("Время: {}", time_str))
-                                    .size(16.0)
+                                egui::RichText::new(format!("Время: {}", time_str)).size(16.0),
                             );
                             ui.add_space(4.0);
                             ui.label(
                                 egui::RichText::new(&digital)
-                                    .size(28.0)
+                                    .size(17.0)
                                     .strong()
-                                    .monospace()
+                                    .monospace(),
                             );
                         });
 
@@ -165,18 +151,14 @@ impl eframe::App for TrayApp {
                         ui.add_space(8.0);
 
                         // ── Круговые часы (ASCII) ─────────────────────────────
-                        ui.label(
-                            egui::RichText::new(&ascii)
-                                .monospace()
-                                .size(11.0)
-                        );
+                        ui.label(egui::RichText::new(&ascii).monospace().size(11.0));
 
                         ui.add_space(4.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("* часовая   + минутная   . секундная")
+                                egui::RichText::new("◆ часовая   ◇ минутная   ◦ секундная")
                                     .size(11.0)
-                                    .weak()
+                                    .weak(),
                             );
                         });
                     });
@@ -202,15 +184,15 @@ pub fn run() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_visible(false)          // корневое окно невидимо
-            .with_inner_size([1.0, 1.0])  // минимальный размер
-            .with_decorations(false),     // без рамки
+            .with_visible(false) // корневое окно невидимо
+            .with_inner_size([1.0, 1.0]) // минимальный размер
+            .with_decorations(false), // без рамки
         ..Default::default()
     };
 
     eframe::run_native(
         "pi-clock-tray",
         options,
-        Box::new(|cc| Ok(Box::new(TrayApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(TrayApp::new(cc)?))),
     )
 }

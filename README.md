@@ -82,7 +82,7 @@ cargo run --bin pi-clock -- --no-tray                 # TUI only
 cargo run --bin pi-clock -- help
 ```
 
-In the TUI, press `q` or `Esc` to quit (`Ctrl+C` also works on Unix), `c` to toggle color, and `?` to show or hide help. Unix terminals accept keys immediately; on Windows, press Enter after a command. Building the tray requires native platform libraries used by `eframe` and `tray-icon`.
+In the TUI, press `q` or `Esc` to quit (`Ctrl+C` also works on Unix), `c` to toggle color, and `?` to show or hide help. Keys work without Enter on Unix and Windows. Below 45 columns or 23 rows, the TUI switches to a compact digital clock. Building the tray requires native platform libraries used by `eframe` and `tray-icon`.
 
 ### Versioning and releases
 
@@ -194,7 +194,7 @@ cargo run --bin pi-clock -- --no-tray                 # только TUI
 cargo run --bin pi-clock -- help
 ```
 
-В TUI: `q` или `Esc` — выход (`Ctrl+C` также работает в Unix), `c` — переключить цвет, `?` — показать/скрыть справку. В Unix-терминалах клавиши работают сразу; в Windows команду нужно подтвердить клавишей Enter. Для сборки трея нужны системные библиотеки `eframe` и `tray-icon`.
+В TUI: `q` или `Esc` — выход (`Ctrl+C` также работает в Unix), `c` — переключить цвет, `?` — показать/скрыть справку. В Unix и Windows клавиши работают без Enter. Если в окне меньше 45 столбцов или 23 строк, остаются компактные цифровые часы. Для сборки трея нужны системные библиотеки `eframe` и `tray-icon`.
 
 ### Версии и релизы
 

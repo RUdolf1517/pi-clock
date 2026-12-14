@@ -4,6 +4,14 @@ Notable changes to pi-clock are recorded here. Versions follow Semantic Versioni
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+- Center the terminal dial and switch to a compact digital clock below 45 columns or 23 rows.
+- Handle keyboard input immediately on Windows and Unix and report failed TUI launches to the shell.
+- Reduce the default Unix build to one external crate and optimize release binaries for size.
+- Replace installed binaries atomically and honor pinned versions in source builds.
+- Share time formatting between the tray and terminal and correct the tray legend.
+
 ## [0.1.3] - 2026-10-24
 
 - Add Homebrew, apt, dnf, and winget package-manager distribution alongside release archives.

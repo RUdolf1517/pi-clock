@@ -1,186 +1,214 @@
 //! Интерактивный полноэкранный интерфейс терминала.
-
 use crate::{clock, display};
+use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Write};
-#[cfg(not(unix))]
-use std::io::BufRead;
-#[cfg(unix)]
-use std::io::Read;
-use std::time::{Duration, Instant};
 
-#[cfg(unix)]
-struct Terminal {
-    saved_stty: String,
-}
+#[cfg_attr(unix, path = "tui/unix.rs")]
+#[cfg_attr(not(unix), path = "tui/console.rs")]
+mod platform;
 
-#[cfg(not(unix))]
-struct Terminal {
-    keys: std::sync::mpsc::Receiver<char>,
-}
-
-impl Terminal {
-    fn enter() -> io::Result<Self> {
-        #[cfg(unix)]
-        {
-            use std::process::{Command, Stdio};
-            if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    "запустите pi-clock в интерактивном терминале (не через pipe)",
-                ));
-            }
-            // Явно наследуем stdin: stty должен видеть управляющий TTY, даже
-            // когда stdout процесса захватывается для чтения исходных настроек.
-            let saved = Command::new("stty")
-                .arg("-g")
-                .stdin(Stdio::inherit())
-                .output()?;
-            if !saved.status.success() {
-                let detail = String::from_utf8_lossy(&saved.stderr).trim().to_string();
-                return Err(io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    format!("не удалось прочитать настройки TTY через stty: {detail}"),
-                ));
-            }
-            let saved_stty = String::from_utf8_lossy(&saved.stdout).trim().to_string();
-            let status = Command::new("stty")
-                .args(["-echo", "-icanon", "-isig", "min", "0", "time", "1"])
-                .stdin(Stdio::inherit())
-                .status()?;
-            if !status.success() {
-                return Err(io::Error::other("Не удалось переключить терминал в режим клавиш"));
-            }
-            let terminal = Self { saved_stty };
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(b"\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")?;
-            stdout.flush()?;
-            Ok(terminal)
-        }
-        #[cfg(not(unix))]
-        {
-            // В Windows клавиши вводятся с Enter: стандартная библиотека Rust не
-            // предоставляет переносимый режим чтения консоли без буферизации.
-            let (tx, keys) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let stdin = io::stdin();
-                for line in stdin.lock().lines() {
-                    match line {
-                        Ok(line) => {
-                            if let Some(ch) = line.chars().next() {
-                                if tx.send(ch).is_err() { break; }
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-            });
-            print!("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
-            io::stdout().flush()?;
-            Ok(Self { keys })
-        }
-    }
-
-    fn read_key(&self) -> io::Result<Option<char>> {
-        #[cfg(unix)]
-        {
-            let mut byte = [0u8; 1];
-            match io::stdin().read(&mut byte)? {
-                0 => Ok(None),
-                _ => Ok(Some(byte[0] as char)),
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            match self.keys.recv_timeout(Duration::from_millis(100)) {
-                Ok(key) => Ok(Some(key)),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
-            }
-        }
-    }
-}
-
-impl Drop for Terminal {
+struct Screen;
+impl Drop for Screen {
     fn drop(&mut self) {
+        let mut stdout = io::stdout().lock();
+        #[cfg(not(unix))]
+        let _ = crossterm::execute!(
+            stdout,
+            crossterm::style::ResetColor,
+            crossterm::cursor::Show,
+            crossterm::terminal::LeaveAlternateScreen
+        );
         #[cfg(unix)]
-        {
-            let _ = std::process::Command::new("stty").arg(&self.saved_stty).status();
-        }
-        let _ = io::stdout().write_all(b"\x1b[0m\x1b[?25h\x1b[?1049l");
-        let _ = io::stdout().flush();
+        let _ = stdout.write_all(b"\x1b[0m\x1b[?25h\x1b[?1049l");
+        let _ = stdout.flush();
     }
 }
 
-/// Запускает TUI. Ошибки отображаются в обычном терминале после восстановления режима.
 pub fn run() {
-    if let Err(error) = run_inner() {
+    if let Err(error) = try_run() {
         eprintln!("Не удалось запустить π-clock TUI: {error}");
     }
 }
 
-fn run_inner() -> io::Result<()> {
-    let terminal = Terminal::enter()?;
-    let mut colored = true;
-    let mut show_help = false;
-    let mut last_frame: Option<Instant> = None;
-    let mut last_time = (u32::MAX, u32::MAX, u32::MAX);
-
-    loop {
-        if let Some(key) = terminal.read_key()? {
-            match key.to_ascii_lowercase() {
-                'q' | '\u{1b}' | '\u{3}' => break,
-                'c' => { colored = !colored; last_time = (u32::MAX, u32::MAX, u32::MAX); }
-                '?' => { show_help = !show_help; last_time = (u32::MAX, u32::MAX, u32::MAX); }
-                _ => {}
-            }
-        }
-
-        if last_frame.is_none_or(|instant| instant.elapsed() >= Duration::from_millis(200)) {
-            let (hour, minute, second) = clock::local_time().map_err(io::Error::other)?;
-            if (hour, minute, second) != last_time {
-                draw(hour, minute, second, colored, show_help)?;
-                last_time = (hour, minute, second);
-                last_frame = Some(Instant::now());
-            }
-        }
+pub fn try_run() -> io::Result<()> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "запустите pi-clock в интерактивном терминале",
+        ));
     }
-    Ok(())
+    let _mode = platform::Mode::enter()?;
+    let _screen = Screen;
+    #[cfg(not(unix))]
+    crossterm::execute!(
+        io::stdout(),
+        crossterm::terminal::EnterAlternateScreen,
+        crossterm::cursor::Hide
+    )?;
+    #[cfg(unix)]
+    io::stdout().write_all(b"\x1b[?1049h\x1b[?25l")?;
+    let mut colored = true;
+    let mut help = false;
+    let mut last = None;
+    loop {
+        let now = clock::local_time().map_err(io::Error::other)?;
+        let size = platform::size()?;
+        if last != Some((now, size)) {
+            let frame = render(
+                now,
+                size,
+                colored,
+                help,
+                last.is_none_or(|(_, old)| old != size),
+            );
+            let mut out = io::stdout().lock();
+            out.write_all(frame.as_bytes())?;
+            out.flush()?;
+            last = Some((now, size));
+        }
+        match platform::key() {
+            Ok(Some('q' | 'Q' | '\x1b' | '\x03')) => return Ok(()),
+            Ok(Some('c' | 'C')) => colored = !colored,
+            Ok(Some('?')) => help = !help,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+            _ => continue,
+        }
+        last = None;
+    }
 }
 
-fn draw(hour: u32, minute: u32, second: u32, colored: bool, show_help: bool) -> io::Result<()> {
-    let pi_fraction = clock::full_time_to_pi_fraction(hour, minute, second);
-    let hour_part = clock::hour_to_pi_fraction(hour).plain();
-    let minute_part = clock::minute_to_pi_fraction(minute).plain();
-    let second_part = clock::second_to_pi_fraction(second).plain();
-    let digital = format!("({hour_part}:{minute_part}:{second_part})π = {pi_fraction}");
-    let face = if colored {
-        display::render_circular_clock_colored(hour, minute, second, &pi_fraction)
-    } else {
-        display::render_circular_clock(hour, minute, second, &pi_fraction)
+fn render(
+    (h, m, s): (u32, u32, u32),
+    (width, height): (u16, u16),
+    color: bool,
+    help: bool,
+    clear: bool,
+) -> String {
+    let fraction = clock::full_time_to_pi_fraction(h, m, s);
+    let time = format!("{h:02}:{m:02}:{s:02}");
+    let mut out = String::with_capacity(4096);
+    if clear {
+        out.push_str("\x1b[2J");
+    }
+    let w = usize::from(width);
+    let full = w >= 45 && height >= 23;
+    let rows = if full { 23 } else { height.min(5) };
+    let mut row = 1 + (height - rows) / 2;
+    let mut line = |text: &str, cells: usize, style: &str| {
+        let col = 1 + w.saturating_sub(cells) / 2;
+        write!(out, "\x1b[{row};{col}H\x1b[2K").unwrap();
+        if color && !style.is_empty() {
+            out.push_str(style);
+        }
+        out.push_str(text);
+        if color && !style.is_empty() {
+            out.push_str("\x1b[0m");
+        }
+        row += 1;
     };
-    let mut out = String::from("\x1b[H\x1b[2J");
-    if colored {
-        out.push_str("\x1b[1;96m╭─ π-ЧАСЫ ─────────────────────────────────────────╮\x1b[0m\n");
-        out.push_str(&format!("\x1b[96m│\x1b[0m Время: {hour:02}:{minute:02}:{second:02}  ·  полный 24-часовой ход (0…4π)\n"));
-        out.push_str(&format!("\x1b[96m│\x1b[0m π-время: \x1b[1;93m{digital}\x1b[0m\n"));
-        out.push_str("\x1b[96m│\x1b[0m Циферблат 12-часовой: позиции 0 и 12 часов совпадают\n");
+    let cyan = "\x1b[1;96m";
+    let gold = "\x1b[1;93m";
+    let keys = if help {
+        "Esc выход · c цвет · ? скрыть"
     } else {
-        out.push_str("╭─ π-ЧАСЫ ─────────────────────────────────────────╮\n");
-        out.push_str(&format!("│ Время: {hour:02}:{minute:02}:{second:02}  ·  полный 24-часовой ход (0…4π)\n"));
-        out.push_str(&format!("│ π-время: {digital}\n"));
-        out.push_str("│ Циферблат 12-часовой: позиции 0 и 12 часов совпадают\n");
+        "q выход · c цвет · ? справка"
+    };
+    if !full {
+        let pi = fraction.to_string();
+        let title = if rows == 1 && w >= 22 {
+            format!("{time}  {pi}")
+        } else {
+            time
+        };
+        let footer = if w >= keys.chars().count() {
+            keys
+        } else {
+            "q выход"
+        };
+        let label = clock::pi_label(h, m, s);
+        let mut compact = |text: &str, style: &str| {
+            let cells = text.chars().count();
+            if cells <= w {
+                line(text, cells, style);
+            } else {
+                line("", 0, "");
+            }
+        };
+        if rows > 0 {
+            let title = if w >= 8 {
+                &title
+            } else if w >= 5 {
+                &title[..5]
+            } else if w >= 2 {
+                &title[..2]
+            } else {
+                ""
+            };
+            compact(title, cyan);
+        }
+        if rows >= 2 {
+            compact(&pi, gold);
+        }
+        if rows == 5 {
+            compact(&label, "");
+        }
+        if rows >= 4 {
+            compact("", "");
+        }
+        if rows >= 3 {
+            compact(footer, "");
+        }
+        return out;
     }
-    out.push_str(&face);
-    if colored {
-        out.push_str("\x1b[1;38;5;213m◆\x1b[0m часовая   \x1b[1;38;5;45m◇\x1b[0m минутная   \x1b[1;38;5;220m◦\x1b[0m секундная   │ q выход · c цвет · ? справка\n");
+    let header = format!("π-ЧАСЫ    {time}    24 ч");
+    line(&header, header.chars().count(), cyan);
+    let value = format!("{} = {fraction}", clock::pi_label(h, m, s));
+    line(&value, value.chars().count(), gold);
+    line("", 0, "");
+    for face_row in display::dial(h, m, s, color).lines() {
+        line(face_row, 43, "");
+    }
+    let legend = "◆ часовая    ◇ минутная    ◦ секундная";
+    let styled = if color {
+        "\x1b[1;38;5;213m◆\x1b[0m часовая    \x1b[1;38;5;45m◇\x1b[0m минутная    \x1b[1;38;5;220m◦\x1b[0m секундная"
     } else {
-        out.push_str("◆ часовая   ◇ минутная   ◦ секундная   │ q выход · c цвет · ? справка\n");
+        legend
+    };
+    line(styled, legend.chars().count(), "");
+    let hint = if help {
+        "12 ч = 2π   ·   24 ч = 4π"
+    } else {
+        ""
+    };
+    line(hint, hint.chars().count(), "");
+    line(keys, keys.chars().count(), "");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn layout_switches_at_dial_bounds() {
+        for (size, full) in [
+            ((45, 23), true),
+            ((44, 23), false),
+            ((45, 22), false),
+            ((80, 24), true),
+        ] {
+            let frame = render((23, 59, 59), size, false, false, true);
+            assert_eq!(frame.contains('⊙'), full);
+            assert!(frame.contains("86399π/21600"));
+            assert!(frame.contains("23:59:59"));
+            assert!(!frame.contains("\x1b[1;96m"));
+        }
     }
-    if show_help {
-        out.push_str("Стрелки движутся плавно; аналоговый циферблат повторяется каждые 12 часов.\n");
-        out.push_str("Нажмите q или Esc для выхода, c — переключить цвет, ? — скрыть справку.\n");
+
+    #[test]
+    fn narrow_layout_never_shows_a_partial_fraction() {
+        let frame = render((23, 59, 59), (10, 3), false, false, true);
+        assert!(frame.contains("23:59:59"));
+        assert!(!frame.contains("86399"));
     }
-    let mut stdout = io::stdout().lock();
-    stdout.write_all(out.as_bytes())?;
-    stdout.flush()
 }

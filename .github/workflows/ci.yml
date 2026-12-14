@@ -26,6 +26,9 @@ jobs:
         run: sh -n packaging/linux-packages.sh
       - name: Run tests
         run: cargo test --locked --no-default-features
+      - name: Test interactive terminal
+        if: runner.os == 'Linux'
+        run: python3 tests/terminal.py
       - name: Build CLI
         run: cargo build --locked --release --bin pi-clock
       - name: Build tray-enabled CLI

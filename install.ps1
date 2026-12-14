@@ -43,7 +43,8 @@ try {
         }
         Write-Host 'Building from source with Cargo…'
         $CargoRoot = Join-Path $Temp 'cargo'
-        & cargo install --git "https://github.com/$Repo" --branch $Branch --root $CargoRoot --force --features tray-app
+        $Revision = if ($Version) { @('--tag', "v$Version") } else { @('--branch', $Branch) }
+        & cargo install --git "https://github.com/$Repo" @Revision --locked --root $CargoRoot --force --features tray-app
         if ($LASTEXITCODE -ne 0) { throw "cargo install failed with exit code $LASTEXITCODE" }
         $Binary = Join-Path $CargoRoot 'bin\pi-clock.exe'
     }
